@@ -2,8 +2,10 @@
  * dsh-chinese-thinking — Host 插件：让模型的思考（内部推理）过程始终以中文呈现。
  *
  * 三层机制（默认只使用前两层，零额外模型请求）：
- *   1. 提示词层：在系统提示词末尾注入一段精简规则，劝导模型原生中文思考。
- *      末尾位置利用 recency；模型听从时零翻译开销。
+ *   1. 提示词层：在系统提示词末尾注入一段精简规则，劝导模型原生中文思考；
+ *      同时向 runtime-context 快照注册一条搭车提醒（systemPrompt.context），
+ *      随快照刷新反复出现在消息尾部。系统提示词末尾利用 recency，快照提醒
+ *      固定文本零额外成本；模型听从时零翻译开销。
  *   2. 不遵从监测：只读检查 reasoning block 开头，发现真正的英文句子就把进程级
  *      `escalated` 置位，下一次系统提示词追加强化规则。不修改输出、不发模型请求。
  *   3. 可选翻译层（translate: true）：监听 `llm/stream` waterfall。每个 reasoning block
@@ -35,6 +37,14 @@ export interface Config {
     text?: string;
     /** 是否保留系统提示词劝导段，默认 true。 */
     promptEnabled: boolean;
+    /** 是否注册 runtime-context 快照搭车提醒，默认 true。 */
+    contextEnabled: boolean;
+    /** runtime-context 快照内排序，默认 300。 */
+    contextOrder?: number;
+    /** 覆盖快照提醒全文（常规版）；空 = 内置默认。 */
+    contextText?: string;
+    /** 覆盖快照提醒全文（强化版）；空 = 内置默认。 */
+    contextEscalatedText?: string;
     /** 是否启用额外模型调用做中文翻译；默认 false（零额外请求，靠提示词与自动强化）。 */
     translate: boolean;
     /** 翻译用 provider，空 = 跟随被翻译的请求。 */

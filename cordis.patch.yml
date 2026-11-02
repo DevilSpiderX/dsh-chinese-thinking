@@ -4,6 +4,10 @@
 #   order              : 系统提示词段落排序（默认 10250，位于系统提示词末尾）
 #   text               : 覆盖默认的中文思考指令全文
 #   promptEnabled      : 是否保留提示词劝导段（默认 true）
+#   contextEnabled     : 是否注册 runtime-context 快照搭车提醒（默认 true）
+#   contextOrder       : 快照内排序（默认 300，内置段最高 210）
+#   contextText        : 覆盖快照提醒全文（常规版），空 = 内置默认
+#   contextEscalatedText: 覆盖快照提醒全文（强化版），空 = 内置默认
 #   translate          : 是否额外请求模型做翻译（默认 false：零额外请求）
 #   translationProvider: 翻译用 provider，留空 = 跟随被翻译的请求
 #   translationModel   : 翻译用 model，建议指定廉价非思考模型
@@ -19,10 +23,14 @@
       config:
         enabled: true
         promptEnabled: true
+        contextEnabled: true
         translate: false
         # order: 10250
         # text: |
         #   ...
+        # contextOrder: 300
+        # contextText: ''
+        # contextEscalatedText: ''
         # translationProvider: ''
         # translationModel: ''
         # minChars: 24

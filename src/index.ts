@@ -2,8 +2,10 @@
  * dsh-chinese-thinking — Host 插件：让模型的思考（内部推理）过程始终以中文呈现。
  *
  * 三层机制（默认只使用前两层，零额外模型请求）：
- *   1. 提示词层：在系统提示词末尾注入一段精简规则，劝导模型原生中文思考。
- *      末尾位置利用 recency；模型听从时零翻译开销。
+ *   1. 提示词层：在系统提示词末尾注入一段精简规则，劝导模型原生中文思考；
+ *      同时向 runtime-context 快照注册一条搭车提醒（systemPrompt.context），
+ *      随快照刷新反复出现在消息尾部。系统提示词末尾利用 recency，快照提醒
+ *      固定文本零额外成本；模型听从时零翻译开销。
  *   2. 不遵从监测：只读检查 reasoning block 开头，发现真正的英文句子就把进程级
  *      `escalated` 置位，下一次系统提示词追加强化规则。不修改输出、不发模型请求。
  *   3. 可选翻译层（translate: true）：监听 `llm/stream` waterfall。每个 reasoning block
@@ -26,7 +28,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, LlmResolvedModelInfo, ReasoningEffortId, ReplayEnvelope, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
-import type { PromptSection } from '@deepseek-ai/dsh-system-prompt'
+import type { PromptContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
 import Schema from '@deepseek-ai/schemastery'
 
 const NAME = 'dsh-chinese-thinking';
@@ -36,7 +38,7 @@ const END_ORDER_OFFSET = 50;
 
 const DEFAULT_TEXT = `## Thinking Language (Mandatory)
 
-Think in Simplified Chinese from the very first token — in every step, every gap between tool calls, and every subagent. Never open or frame a thought in English ("Let me…", "I need…", "The user…", "We should…"). Code, identifiers, paths, commands, and proper nouns stay exactly as written. This rule constrains only thinking; answer in the language of the user's question.`;
+Think in Simplified Chinese from the very first token — in every reasoning token, every step, every gap between tool calls, and every subagent. Never open or frame a thought in English ("Let me…", "I need…", "The user…", "We should…"). Code, identifiers, paths, commands, and proper nouns stay exactly as written. This rule constrains only thinking; answer in the language of the user's question.`;
 
 /** 检测到模型仍用外语思考后追加的强化规则；只增加一次提示词成本，不发起翻译请求。 */
 const ESCALATED_TEXT = `## Thinking Language (Reinforced)
@@ -45,6 +47,15 @@ Earlier responses reasoned in English, which violates the mandatory rule above. 
 
 /** 翻译指令：尽量短，只保留约束翻译行为所必需的规则。 */
 const TRANSLATION_SYSTEM = `Translate the user's text into Simplified Chinese. Output only the translation, with no commentary. Keep code, identifiers, paths, commands, and proper nouns unchanged.`;
+
+/** runtime-context 快照搭车提醒：随快照刷新出现在消息尾部，固定文本零额外成本。 */
+const CONTEXT_TEXT = `Thinking language: Simplified Chinese for every reasoning token — in every step and every gap between tool calls. Keep code, identifiers, paths, and commands exactly as written. Answer in the language of the user's question.`;
+
+/** 检测到外语思考后的快照强化提醒；文本变化本身会触发一次新快照，立即生效。 */
+const CONTEXT_ESCALATED_TEXT = `Thinking language (reinforced): earlier reasoning drifted into English. From the very next token, think only in Simplified Chinese. Keep code, identifiers, paths, and commands unchanged.`;
+
+/** runtime-context 快照内默认排序：内置 CONTEXT_ORDERS 最高为 210（WEB_SURFACE），外部插件用自有数字。 */
+const DEFAULT_CONTEXT_ORDER = 300;
 
 /** 元回应特征：翻译模型把任务当成对话、索要内容或拒绝时的输出。 */
 const META_RESPONSE_PATTERN = /请[提供发送]|希望翻译|please (provide|send)|无法满足|抱歉/;
@@ -65,6 +76,14 @@ export interface Config {
     text?: string;
     /** 是否保留系统提示词劝导段，默认 true。 */
     promptEnabled: boolean;
+    /** 是否注册 runtime-context 快照搭车提醒，默认 true。 */
+    contextEnabled: boolean;
+    /** runtime-context 快照内排序，默认 300。 */
+    contextOrder?: number;
+    /** 覆盖快照提醒全文（常规版）；空 = 内置默认。 */
+    contextText?: string;
+    /** 覆盖快照提醒全文（强化版）；空 = 内置默认。 */
+    contextEscalatedText?: string;
     /** 是否启用额外模型调用做中文翻译；默认 false（零额外请求，靠提示词与自动强化）。 */
     translate: boolean;
     /** 翻译用 provider，空 = 跟随被翻译的请求。 */
@@ -91,6 +110,10 @@ export const Config: Schema<Config> = Schema.object({
     order: Schema.number(),
     text: Schema.string(),
     promptEnabled: Schema.boolean().default(true),
+    contextEnabled: Schema.boolean().default(true),
+    contextOrder: Schema.number(),
+    contextText: Schema.string(),
+    contextEscalatedText: Schema.string(),
     translate: Schema.boolean().default(false),
     translationProvider: Schema.string(),
     translationModel: Schema.string(),
@@ -768,6 +791,23 @@ export default {
             };
 
             ctx.effect(() => ctx.systemPrompt.section(section));
+        }
+
+        if (config.contextEnabled) {
+            const normalText = firstNonEmpty(config.contextText, CONTEXT_TEXT);
+            const escalatedText = firstNonEmpty(config.contextEscalatedText, CONTEXT_ESCALATED_TEXT);
+            const contextOrder = typeof config.contextOrder === "number" && Number.isFinite(config.contextOrder)
+                ? config.contextOrder
+                : DEFAULT_CONTEXT_ORDER;
+
+            const promptContext: PromptContext = {
+                name: `${NAME}:reminder`,
+                order: contextOrder,
+                interpolate: false,
+                text: () => compliance.escalated ? escalatedText : normalText,
+            };
+
+            ctx.effect(() => ctx.systemPrompt.context(promptContext));
         }
 
         if (config.translate) {
