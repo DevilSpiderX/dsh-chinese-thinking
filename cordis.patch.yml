@@ -8,6 +8,7 @@
 #   contextOrder       : 快照内排序（默认 300，内置段最高 210）
 #   contextText        : 覆盖快照提醒全文（常规版），空 = 内置默认
 #   contextEscalatedText: 覆盖快照提醒全文（强化版），空 = 内置默认
+#   contextRequired    : 快照提醒是否声明 required（默认 false：尊重 includeRuntimeContext: false）
 #   translate          : 是否额外请求模型做翻译（默认 false：零额外请求）
 #   translationProvider: 翻译用 provider，留空 = 跟随被翻译的请求
 #   translationModel   : 翻译用 model，建议指定廉价非思考模型

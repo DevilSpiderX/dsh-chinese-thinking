@@ -24,14 +24,39 @@
  *   - 翻译结果有进程内 LRU 缓存；翻译后 reasoning 的签名失效，`finish` chunk 的
  *     replayState 会剥离签名字段，走适配器官方降级路径；
  *   - 翻译请求自身带 WeakSet 标记，不会递归触发翻译。
+ *
+ * 与 dsh 0.3.0-rc.1 的契约（本插件实际依赖的部分）：
+ *   - `systemPrompt.section()` 的 `replacement` / `retirement` 是段落生命周期通知：
+ *     段落文本变化与插件退役都会作为 system 更新写进会话，不提供时框架用通用英文模板；
+ *   - `systemPrompt.context()` 的 `required` 可在 `includeRuntimeContext: false` 时保留提醒；
+ *   - `GenerateOptions.purpose` 由生产方扩展 `LlmRequestPurposeMap` 派生，翻译请求声明自有用途，
+ *     adapter 据此把它标成辅助调用而不是普通对话请求。
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, LlmResolvedModelInfo, ReasoningEffortId, ReplayEnvelope, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { PromptContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
 import Schema from '@deepseek-ai/schemastery'
 
+/**
+ * 翻译请求的用途声明。
+ *
+ * 0.3.0 起 `GenerateOptions.purpose` 由生产方扩展的 `LlmRequestPurposeMap` 派生
+ * （共享包不再内置 `compaction` / `session-title` 之类的固定联合）。插件自己发起的
+ * 辅助调用必须声明用途，adapter 才会把它当作 model-hidden transport metadata 透传，
+ * 而不是把它伪装成一次普通对话请求。
+ */
+declare module '@deepseek-ai/dsh-llm/types' {
+    interface LlmRequestPurposeMap {
+        'dsh-chinese-thinking:translate': true
+    }
+}
+
 const NAME = 'dsh-chinese-thinking';
+
+/** 翻译调用的用途标识（与上面的 `LlmRequestPurposeMap` 扩展键一致）。 */
+const TRANSLATION_PURPOSE = 'dsh-chinese-thinking:translate';
 
 /** 默认排在系统提示词末尾：内置段最后是 deployment:persona-suffix (10200)。 */
 const END_ORDER_OFFSET = 50;
@@ -56,6 +81,18 @@ const CONTEXT_ESCALATED_TEXT = `Thinking language (reinforced): earlier reasonin
 
 /** runtime-context 快照内默认排序：内置 CONTEXT_ORDERS 最高为 210（WEB_SURFACE），外部插件用自有数字。 */
 const DEFAULT_CONTEXT_ORDER = 300;
+
+/**
+ * 段落退役通知（0.3.0 起 `PromptSection.retirement`）。
+ *
+ * 插件被禁用或卸载后，已经进入会话的系统段落不会自动消失：system-prompt 会在下一次
+ * 组装时追加一条退役通知，否则模型会继续遵守一条已被撤回的规则。不提供时框架会用
+ * 一句通用英文模板；这里给出与本插件语义一致的措辞，说明「思考语言不再被约束」。
+ */
+const SECTION_RETIREMENT = 'The thinking-language rule from dsh-chinese-thinking no longer applies: reasoning language is no longer constrained by that plugin. Keep answering in the language of the user\'s question.';
+
+/** 段落替换通知（0.3.0 起 `PromptSection.replacement`）：非遵从强化后段落文本变化时随更新下发。 */
+const SECTION_REPLACEMENT = 'The following replaces the earlier thinking-language rule from dsh-chinese-thinking: earlier reasoning drifted from Simplified Chinese, so the rule is now reinforced.';
 
 /** 元回应特征：翻译模型把任务当成对话、索要内容或拒绝时的输出。 */
 const META_RESPONSE_PATTERN = /请[提供发送]|希望翻译|please (provide|send)|无法满足|抱歉/;
@@ -84,6 +121,13 @@ export interface Config {
     contextText?: string;
     /** 覆盖快照提醒全文（强化版）；空 = 内置默认。 */
     contextEscalatedText?: string;
+    /**
+     * 快照提醒是否声明为 `required`（0.3.0 的 `PromptContext.required`）。
+     *
+     * 默认 false：尊重 persona 的 `includeRuntimeContext: false` 抑制，只在系统提示词
+     * 段落兜底。设为 true 时，关闭可选运行时上下文的部署仍会保留这条提醒。
+     */
+    contextRequired: boolean;
     /** 是否启用额外模型调用做中文翻译；默认 false（零额外请求，靠提示词与自动强化）。 */
     translate: boolean;
     /** 翻译用 provider，空 = 跟随被翻译的请求。 */
@@ -114,6 +158,7 @@ export const Config: Schema<Config> = Schema.object({
     contextOrder: Schema.number(),
     contextText: Schema.string(),
     contextEscalatedText: Schema.string(),
+    contextRequired: Schema.boolean().default(false),
     translate: Schema.boolean().default(false),
     translationProvider: Schema.string(),
     translationModel: Schema.string(),
@@ -504,6 +549,8 @@ async function translatePiece(
             signal,
             temperature: 0,
             maxTokens: translationMaxTokens(piece),
+            // 0.3.0 起辅助调用自带用途：adapter 据此标注 transport metadata，审计不再是「一次普通对话请求」。
+            purpose: TRANSLATION_PURPOSE,
             ...reasoningEffort === undefined ? {} : { reasoningEffort },
         };
         translationRequests.add(request);
@@ -788,6 +835,9 @@ export default {
                 name: NAME,
                 order,
                 text,
+                // 0.3.0 生命周期通知：文本变化时说明强化原因；插件退役时明确撤回规则。
+                replacement: SECTION_REPLACEMENT,
+                retirement: SECTION_RETIREMENT,
             };
 
             ctx.effect(() => ctx.systemPrompt.section(section));
@@ -805,6 +855,7 @@ export default {
                 order: contextOrder,
                 interpolate: false,
                 text: () => compliance.escalated ? escalatedText : normalText,
+                ...config.contextRequired ? { required: true } : {},
             };
 
             ctx.effect(() => ctx.systemPrompt.context(promptContext));

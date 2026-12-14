@@ -24,9 +24,29 @@
  *   - 翻译结果有进程内 LRU 缓存；翻译后 reasoning 的签名失效，`finish` chunk 的
  *     replayState 会剥离签名字段，走适配器官方降级路径；
  *   - 翻译请求自身带 WeakSet 标记，不会递归触发翻译。
+ *
+ * 与 dsh 0.3.0-rc.1 的契约（本插件实际依赖的部分）：
+ *   - `systemPrompt.section()` 的 `replacement` / `retirement` 是段落生命周期通知：
+ *     段落文本变化与插件退役都会作为 system 更新写进会话，不提供时框架用通用英文模板；
+ *   - `systemPrompt.context()` 的 `required` 可在 `includeRuntimeContext: false` 时保留提醒；
+ *   - `GenerateOptions.purpose` 由生产方扩展 `LlmRequestPurposeMap` 派生，翻译请求声明自有用途，
+ *     adapter 据此把它标成辅助调用而不是普通对话请求。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import Schema from '@deepseek-ai/schemastery';
+/**
+ * 翻译请求的用途声明。
+ *
+ * 0.3.0 起 `GenerateOptions.purpose` 由生产方扩展的 `LlmRequestPurposeMap` 派生
+ * （共享包不再内置 `compaction` / `session-title` 之类的固定联合）。插件自己发起的
+ * 辅助调用必须声明用途，adapter 才会把它当作 model-hidden transport metadata 透传，
+ * 而不是把它伪装成一次普通对话请求。
+ */
+declare module '@deepseek-ai/dsh-llm/types' {
+    interface LlmRequestPurposeMap {
+        'dsh-chinese-thinking:translate': true;
+    }
+}
 /** 插件可调配置（cordis.patch.yml 的 row config）。 */
 export interface Config {
     /** 是否启用，默认 true。 */
@@ -45,6 +65,13 @@ export interface Config {
     contextText?: string;
     /** 覆盖快照提醒全文（强化版）；空 = 内置默认。 */
     contextEscalatedText?: string;
+    /**
+     * 快照提醒是否声明为 `required`（0.3.0 的 `PromptContext.required`）。
+     *
+     * 默认 false：尊重 persona 的 `includeRuntimeContext: false` 抑制，只在系统提示词
+     * 段落兜底。设为 true 时，关闭可选运行时上下文的部署仍会保留这条提醒。
+     */
+    contextRequired: boolean;
     /** 是否启用额外模型调用做中文翻译；默认 false（零额外请求，靠提示词与自动强化）。 */
     translate: boolean;
     /** 翻译用 provider，空 = 跟随被翻译的请求。 */

@@ -1,8 +1,11 @@
 {
   "name": "@devilspiderx/dsh-chinese-thinking",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
   "main": "./lib/index.min.js",
   "types": "./lib/index.d.ts",
   "exports": {
@@ -17,6 +20,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && vite build -c vite.host.config.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "verify": "node scripts/probe-0.3.mjs",
     "watch": "tsc -p tsconfig.json --watch"
   },
   "dsh": {
@@ -34,14 +38,14 @@
   "description": "Show every model's thinking (reasoning) in Chinese in every session: a prompt nudge plus a streaming translation of the reasoning chunks. 任意会话/模型/窗口/工作区下，模型思考过程始终以中文呈现。",
   "license": "MIT",
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.0.5",
-    "@deepseek-ai/dsh-llm": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-system-prompt": "0.2.1-rc.5",
+    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
     "@types/node": "^26.6.5",
     "typescript": "^5.9.3",
     "vite": "^8.3.5"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.5"
+    "@deepseek-ai/schemastery": "3.20.0"
   }
 }

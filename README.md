@@ -112,6 +112,8 @@
 | `vite.host.config.mjs` | Vite 构建配置（host 侧单文件 ESM 产物，external 宿主依赖） |
 | `cordis.patch.yml` | 把插件行 `dsh-chinese-thinking` 插入 profile 配置树 |
 | `package.json` | 组合包清单（`dsh.bundle.patch`） |
+| `scripts/probe-0.3.mjs` | 探针：在 cordis 4.2.0 / dsh 0.3.0-rc.1 运行时契约上加载产物（9 项断言） |
+| `docs/dsh-0.3.0-rc.1-migration.md` | 0.2.x → 0.3.0-rc.1 的适配记录与取舍 |
 
 ## 开发
 
@@ -121,6 +123,7 @@
 pnpm install        # 安装 typescript、vite 等开发依赖
 pnpm run build      # tsc 出类型声明 + vite 压缩出 lib/index.min.js（安装 bundle 前必须先执行）
 pnpm run typecheck  # 只做类型检查，不输出
+pnpm run verify     # 探针：在 cordis 4.2.0 / dsh 0.3.0-rc.1 运行时契约上加载产物
 pnpm run watch      # 监听类型声明，改动后自动重新生成
 ```
 
@@ -147,6 +150,7 @@ pnpm run watch      # 监听类型声明，改动后自动重新生成
     # contextOrder: 300     # 快照内排序（内置段最高 210）
     # contextText: ''       # 覆盖快照提醒全文（常规版），空 = 内置默认
     # contextEscalatedText: '' # 覆盖快照提醒全文（强化版），空 = 内置默认
+    # contextRequired: false # true = 关闭可选运行时上下文的部署也保留这条提醒
     # translationProvider: '' # 开启翻译时使用，空 = 跟随请求
     # translationModel: ''    # 建议指定廉价非思考模型
     # minChars: 24
@@ -167,6 +171,7 @@ pnpm run watch      # 监听类型声明，改动后自动重新生成
 | `contextOrder` | `300` | 快照内排序（内置段最高 210） |
 | `contextText` | 内置 | 覆盖快照提醒全文（常规版） |
 | `contextEscalatedText` | 内置 | 覆盖快照提醒全文（强化版，检测到英文思考后启用） |
+| `contextRequired` | `false` | 快照提醒是否声明 `required`（`includeRuntimeContext: false` 时仍保留） |
 | `translate` | `false` | 是否开启额外模型翻译 |
 | `translationProvider` | 跟随请求 | 翻译路由 |
 | `translationModel` | 跟随请求 | 建议指定廉价非思考模型 |
@@ -181,6 +186,8 @@ pnpm run watch      # 监听类型声明，改动后自动重新生成
 
 ## 安装
 
+适用于 **dsh 0.3.0-rc.1**（Node `^24.22.3 || >=26.13.1`）。0.2.x 宿主仍可加载并工作，但 0.3 新增的段落生命周期通知（`retirement` / `replacement`）与 `purpose` 声明会被忽略。
+
 ```
 plugin_manager  action=install_bundle  target=<本目录绝对路径>
 ```
@@ -192,7 +199,7 @@ plugin_manager  action=install_bundle  target=<本目录绝对路径>
 
 - 默认的纯提示词模式不是 100% 硬保证：当前回合如果模型仍用英文思考，内容不会被改写；强化规则从下一次请求起生效。
 - runtime-context 快照提醒是**搭车**语义：DSH 只在快照整体内容变化时追加快照，提醒固定文本零额外成本、随快照刷新反复出现，但不保证每个请求都有新快照；检测到英文思考后的强化版切换会主动触发一次。
-- 快照提醒不设 `required`：persona 配置 `includeRuntimeContext: false` 时会被一并抑制（预期行为），此时靠系统提示词段落兜底。
+- 快照提醒默认不设 `required`：persona 配置 `includeRuntimeContext: false` 时会被一并抑制（预期行为），此时靠系统提示词段落兜底；需要硬保证时把 `contextRequired` 设为 `true`。
 - 强化状态是进程级的：任一模型触发后，直到 DSH 重启前所有请求都会带上强化规则（约多 60 token/请求）。
 - `translate: true` 的翻译调用会计入 provider 用量（与主请求分开计量），不计入会话的 usage 统计。
 - 开启翻译后，会话日志中保存的是**译文**（中文思考），原文不保留；这是“始终展示中文”的必然结果。
